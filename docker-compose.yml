@@ -1,0 +1,72 @@
+services:
+  db:
+    container_name: db
+    image: postgres:15
+    environment:
+      POSTGRES_DB: job_applier
+      POSTGRES_USER: adit
+      POSTGRES_PASSWORD: password123
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  temporal:
+    container_name: temporal
+    image: temporalio/auto-setup:1.22.0
+    environment:
+      - DB=postgresql
+      - DB_PORT=5432
+      - POSTGRES_USER=adit
+      - POSTGRES_PWD=password123
+      - POSTGRES_SEEDS=db
+    ports:
+      - "7233:7233"
+    depends_on:
+      - db
+
+  temporal-ui:
+    container_name: temporal-ui
+    image: temporalio/ui:2.20.0
+    ports:
+      - "8080:8080"
+    environment:
+      - TEMPORAL_ADDRESS=temporal:7233
+
+  litellm:
+    container_name: litellm
+    image: ghcr.io/berriai/litellm:main-v1.35.25
+    ports:
+      - "4000:4000"
+    volumes:
+      - ./litellm_config.yaml:/app/config.yaml
+    command: [ "--config", "/app/config.yaml", "--port", "4000", "--host", "0.0.0.0" ]
+    environment:
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - GROQ_API_KEY=${GROQ_API_KEY}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  app:
+    container_name: app
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      - DATABASE_URL=postgresql://adit:password123@db:5432/job_applier
+      - TEMPORAL_URL=temporal:7233
+      - OPENAI_BASE_URL=http://litellm:4000/v1
+      - APIFY_TOKEN=${APIFY_TOKEN}
+      - DISPLAY=:99
+    ports:
+      - "8000:8000" # Web Dashboard
+      - "8083:8083" # noVNC Port
+    depends_on:
+      - temporal
+      - db
+      - litellm
+    volumes:
+      - .:/app
+
+volumes:
+  pgdata:

@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Job Applier Platform - Settings</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <style>
+        .settings-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 2rem;
+            padding: 2rem;
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+        .card {
+            background-color: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 2rem;
+        }
+        .tags-input {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+            padding: 0.5rem;
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            background: rgba(255,255,255,0.02);
+        }
+        .tag {
+            background-color: var(--accent-primary);
+            color: white;
+            padding: 0.25rem 0.5rem;
+            border-radius: 4px;
+            font-size: 0.8rem;
+            display: flex;
+            align-items: center;
+            gap: 0.25rem;
+        }
+        .upload-zone {
+            border: 2px dashed var(--border-color);
+            padding: 2rem;
+            text-align: center;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: border-color 0.2s;
+        }
+        .upload-zone:hover {
+            border-color: var(--accent-primary);
+        }
+    </style>
+</head>
+<body>
+    <div class="app-container">
+        <header>
+            <div class="logo">⚡ JobApplier.AI</div>
+            <nav>
+                <a href="/">Queue</a>
+                <a href="/settings" class="active">Settings</a>
+            </nav>
+        </header>
+
+        <div class="settings-grid">
+            <!-- Left Panel: Resume Upload & Parsed Info -->
+            <div class="card">
+                <h2 style="margin-bottom: 1.5rem;">Resume Settings</h2>
+                <div class="upload-zone" onclick="document.getElementById('file-input').click()">
+                    <p>Drag and drop or click to upload your resume (PDF, DOCX, DOC, ODT, or TXT format)</p>
+                    <input type="file" id="file-input" style="display: none;" accept=".pdf,.docx,.doc,.odt,.txt,.rtf" onchange="uploadResume(this)">
+                </div>
+
+                <div id="parsed-profile" style="margin-top: 2rem; display: none;">
+                    <h3>Parsed Profile Summary</h3>
+                    <div style="background: rgba(255,255,255,0.02); padding: 1rem; border-radius: 8px; margin-top: 1rem; font-size: 0.9rem;">
+                        <p><strong>Name:</strong> <span id="profile-name"></span></p>
+                        <p><strong>Email:</strong> <span id="profile-email"></span></p>
+                        <p><strong>Phone:</strong> <span id="profile-phone"></span></p>
+                        <p style="margin-top: 0.5rem;"><strong>Skills parsed:</strong></p>
+                        <div class="tags-input" id="profile-skills" style="margin-top: 0.25rem;"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right Panel: Configurations & Advanced Criteria Form -->
+            <div class="card">
+                <h2 style="margin-bottom: 1.5rem;">Matching & Filters Settings</h2>
+                <form id="settings-form" onsubmit="saveSettings(event)">
+                    <div class="form-group">
+                        <label>Target Job Titles (comma separated)</label>
+                        <input type="text" name="target_titles" class="form-control" value="{{ settings.target_titles|join(', ') if settings.target_titles else '' }}">
+                    </div>
+
+                    <div class="form-group">
+                        <label>Required Skills (Must Have)</label>
+                        <input type="text" name="required_keywords" class="form-control" value="{{ settings.required_keywords|join(', ') if settings.required_keywords else '' }}">
+                    </div>
+
+                    <div class="form-group">
+                        <label>Preferred Skills (Nice to Have)</label>
+                        <input type="text" name="preferred_keywords" class="form-control" value="{{ settings.preferred_keywords|join(', ') if settings.preferred_keywords else '' }}">
+                    </div>
+
+                    <div class="form-group">
+                        <label>Deal-Breaker Keywords (Exclude)</label>
+                        <input type="text" name="excluded_keywords" class="form-control" value="{{ settings.excluded_keywords|join(', ') if settings.excluded_keywords else '' }}">
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
+                        <div class="form-group">
+                            <label>Minimum Salary Expectation (CTC)</label>
+                            <input type="number" name="min_salary" class="form-control" value="{{ settings.min_salary or 0 }}">
+                        </div>
+                        <div class="form-group">
+                            <label>Match Threshold Score (0-100)</label>
+                            <input type="number" name="match_threshold" class="form-control" min="0" max="100" value="{{ settings.match_threshold or 75 }}">
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label>Location Filter (e.g. Remote, Noida, Delhi NCR)</label>
+                        <input type="text" name="location_filters" class="form-control" value="{{ settings.location_filters or '' }}">
+                    </div>
+
+                    <div class="form-group">
+                        <label>Experience Level Requirement</label>
+                        <input type="text" name="experience_level" class="form-control" value="{{ settings.experience_level or '' }}">
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
+                        <div class="form-group">
+                            <label>Screening & Research Model</label>
+                            <select name="screening_model" class="form-control" style="background-color: #2b2b2b; color: white; border: 1px solid var(--border-color); border-radius: 8px; padding: 0.5rem; height: 38px; width: 100%;">
+                                <option value="gemini-3.5-flash" {% if settings.screening_model == 'gemini-3.5-flash' %}selected{% endif %}>Gemini 3.5 Flash (Cloud)</option>
+                                <option value="gemini-flash" {% if settings.screening_model == 'gemini-flash' or not settings.screening_model %}selected{% endif %}>Gemini 2.0 Flash (Cloud)</option>
+                                <option value="groq-llama" {% if settings.screening_model == 'groq-llama' %}selected{% endif %}>Groq LLaMA 3.3 70B (Cloud)</option>
+                                <option value="phi-4" {% if settings.screening_model == 'phi-4' %}selected{% endif %}>Local Phi-4 14B (Ollama)</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label>Resume & Cover Letter Tailoring Model</label>
+                            <select name="tailoring_model" class="form-control" style="background-color: #2b2b2b; color: white; border: 1px solid var(--border-color); border-radius: 8px; padding: 0.5rem; height: 38px; width: 100%;">
+                                <option value="gemini-3.5-flash" {% if settings.tailoring_model == 'gemini-3.5-flash' %}selected{% endif %}>Gemini 3.5 Flash (Cloud)</option>
+                                <option value="gemini-flash" {% if settings.tailoring_model == 'gemini-flash' %}selected{% endif %}>Gemini 2.0 Flash (Cloud)</option>
+                                <option value="groq-llama" {% if settings.tailoring_model == 'groq-llama' %}selected{% endif %}>Groq LLaMA 3.3 70B (Cloud)</option>
+                                <option value="phi-4" {% if settings.tailoring_model == 'phi-4' or not settings.tailoring_model %}selected{% endif %}>Local Phi-4 14B (Ollama)</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 1rem;">
+                        <div class="form-group">
+                            <label>Webhook URL (Slack/Telegram Integration)</label>
+                            <input type="text" name="webhook_url" class="form-control" placeholder="https://hooks.slack.com/services/..." value="{{ settings.webhook_url or '' }}">
+                        </div>
+                        <div class="form-group">
+                            <label>Max Scraped Jobs</label>
+                            <input type="number" name="max_jobs_to_scrape" class="form-control" min="1" max="100" value="{{ settings.max_jobs_to_scrape or 10 }}">
+                        </div>
+                    </div>
+
+                    <button type="submit" class="btn btn-primary" style="width: 100%; margin-top: 1rem;">Save Configurations</button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        async function uploadResume(input) {
+            if (!input.files || input.files.length === 0) return;
+            const file = input.files[0];
+            const formData = new FormData();
+            formData.append("file", file);
+
+            const statusZone = document.querySelector('.upload-zone p');
+            statusZone.innerText = "Parsing resume PDF... please wait.";
+
+            try {
+                const res = await fetch("/upload-resume", {
+                    method: "POST",
+                    body: formData
+                });
+                if (!res.ok) throw new Error("Failed parsing resume PDF file");
+                
+                const profile = await res.json();
+                statusZone.innerText = "Resume uploaded and parsed successfully.";
+
+                // Populate preview
+                document.getElementById("profile-name").innerText = profile.name;
+                document.getElementById("profile-email").innerText = profile.email;
+                document.getElementById("profile-phone").innerText = profile.phone;
+                
+                const skillsContainer = document.getElementById("profile-skills");
+                skillsContainer.innerHTML = profile.skills.map(s => `
+                    <span class="tag">${s}</span>
+                `).join('');
+
+                document.getElementById("parsed-profile").style.display = "block";
+            } catch (err) {
+                console.error("Upload failed:", err);
+                statusZone.innerText = "Error parsing PDF. Try again.";
+            }
+        }
+
+        async function saveSettings(event) {
+            event.preventDefault();
+            const form = document.getElementById("settings-form");
+            const formData = new FormData(form);
+
+            try {
+                const res = await fetch("/settings", {
+                    method: "POST",
+                    body: formData
+                });
+                const result = await res.json();
+                alert(result.status);
+            } catch (err) {
+                console.error("Save settings failed:", err);
+                alert("Failed to save settings configurations.");
+            }
+        }
+    </script>
+</body>
+</html>

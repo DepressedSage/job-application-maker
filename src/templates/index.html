@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Job Applier Platform - Dashboard</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+    <div class="app-container">
+        <header>
+            <div class="logo">⚡ JobApplier.AI</div>
+            <nav>
+                <a href="/" class="active">Queue</a>
+                <a href="/settings">Settings</a>
+            </nav>
+        </header>
+
+        <div class="dashboard-grid">
+            <!-- Sidebar: Job matches queue -->
+            <div class="sidebar">
+                <div class="queue-header">Match Queue</div>
+                <div id="job-list" class="job-list">
+                    <!-- Loaded dynamically via js -->
+                    <div style="padding: 1.5rem; text-align: center; color: var(--text-secondary);">
+                        Loading jobs...
+                    </div>
+                </div>
+            </div>
+
+            <!-- Main Panel: Metrics & noVNC Frame Workspace -->
+            <div class="main-content">
+                <!-- Metrics row -->
+                <div class="metrics-row">
+                    <div class="metric-card">
+                        <span class="metric-label">Total Scraped</span>
+                        <span class="metric-value">{{ total_jobs }}</span>
+                    </div>
+                    <div class="metric-card">
+                        <span class="metric-label">Pending Review</span>
+                        <span class="metric-value">{{ pending_review }}</span>
+                    </div>
+                    <div class="metric-card">
+                        <span class="metric-label">Applied</span>
+                        <span class="metric-value" style="color: var(--success);">{{ applied_jobs }}</span>
+                    </div>
+                    <div class="metric-card">
+                        <span class="metric-label">Skipped</span>
+                        <span class="metric-value" style="color: var(--skipped);">{{ skipped_jobs }}</span>
+                    </div>
+                </div>
+
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+                    <h2>Playwright noVNC Workspace</h2>
+                    <button class="btn btn-primary" onclick="triggerScraper()">⚡ Trigger Scraper</button>
+                </div>
+
+                <!-- noVNC iframe window placeholder -->
+                <div class="vnc-container">
+                    <iframe id="vnc-frame" class="vnc-frame" src="http://localhost:8083/vnc.html?autoconnect=true&resize=scale" title="VNC Session Browser"></iframe>
+                </div>
+            </div>
+
+            <!-- Inspector Panel: Details, cover letter and questions -->
+            <div class="inspector" id="inspector-panel">
+                <div style="text-align: center; margin-top: 5rem; color: var(--text-secondary);">
+                    <p>Select a job from the queue to review match details and tailoring.</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Frontend logic for dashboard interactions -->
+    <script>
+        let selectedJobId = null;
+
+        async function loadJobs() {
+            try {
+                const res = await fetch("/jobs/queue");
+                const jobs = await res.json();
+                const container = document.getElementById("job-list");
+                
+                if (jobs.length === 0) {
+                    container.innerHTML = `<div style="padding: 2rem; text-align: center; color: var(--text-secondary);">No jobs waiting in the queue.</div>`;
+                    return;
+                }
+
+                container.innerHTML = jobs.map(job => `
+                    <div class="job-card ${selectedJobId === job.id ? 'active' : ''}" onclick="selectJob(${JSON.stringify(job).replace(/"/g, '&quot;')})">
+                        <div class="job-info">
+                            <span class="job-title">${job.title}</span>
+                            <span class="job-company">${job.company_name}</span>
+                        </div>
+                        <span class="job-badge badge-high">${job.match_score}%</span>
+                    </div>
+                `).join('');
+            } catch (err) {
+                console.error("Failed to load jobs queue:", err);
+            }
+        }
+
+        function selectJob(job) {
+            selectedJobId = job.id;
+            loadJobs(); // re-renders list to toggle active class
+
+            // Parse screening answers if present
+            let answersHtml = "";
+            if (job.form_answers && job.form_answers.q_and_a) {
+                answersHtml = job.form_answers.q_and_a.map((qa, index) => `
+                    <div class="form-group">
+                        <label>Q: ${qa.question}</label>
+                        <textarea class="form-control" id="qa-${index}">${qa.answer}</textarea>
+                    </div>
+                `).join('');
+            }
+
+            const inspector = document.getElementById("inspector-panel");
+            inspector.innerHTML = `
+                <h3 style="margin-bottom: 0.5rem;">${job.title}</h3>
+                <h4 style="color: var(--text-secondary); margin-bottom: 1.5rem;">${job.company_name}</h4>
+                
+                <div class="form-group">
+                    <label>Match Rationale (${job.match_score}%)</label>
+                    <p style="font-size: 0.85rem; color: var(--text-secondary); background: rgba(255,255,255,0.02); padding: 0.75rem; border-radius: 8px;">
+                        ${job.match_reason}
+                    </p>
+                </div>
+
+                <div class="form-group">
+                    <label>Cover Letter</label>
+                    <textarea class="form-control" id="cover-letter" style="height: 200px;">${job.cover_letter}</textarea>
+                </div>
+
+                ${answersHtml}
+
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; margin-top: auto;">
+                    <button class="btn btn-danger" onclick="skipJob(${job.id})">Skip Job</button>
+                    <button class="btn btn-primary" onclick="approveJob(${job.id})">Confirm Submit</button>
+                </div>
+            `;
+        }
+
+        async function approveJob(jobId) {
+            try {
+                const res = await fetch(`/jobs/${jobId}/approve`, { method: "POST" });
+                const result = await res.json();
+                alert(result.status);
+                selectedJobId = null;
+                loadJobs();
+                document.getElementById("inspector-panel").innerHTML = `
+                    <div style="text-align: center; margin-top: 5rem; color: var(--text-secondary);">
+                        <p>Select a job from the queue to review match details and tailoring.</p>
+                    </div>
+                `;
+            } catch (err) {
+                console.error("Failed to approve job:", err);
+            }
+        }
+
+        async function skipJob(jobId) {
+            try {
+                const res = await fetch(`/jobs/${jobId}/skip`, { method: "POST" });
+                const result = await res.json();
+                alert(result.status);
+                selectedJobId = null;
+                loadJobs();
+                document.getElementById("inspector-panel").innerHTML = `
+                    <div style="text-align: center; margin-top: 5rem; color: var(--text-secondary);">
+                        <p>Select a job from the queue to review match details and tailoring.</p>
+                    </div>
+                `;
+            } catch (err) {
+                console.error("Failed to skip job:", err);
+            }
+        }
+
+        async function triggerScraper() {
+            try {
+                const res = await fetch("/scrape/trigger", { method: "POST" });
+                const result = await res.json();
+                alert(result.status);
+                setTimeout(loadJobs, 3000); // Reload jobs after triggering workflows
+            } catch (err) {
+                console.error("Failed to trigger scraper:", err);
+            }
+        }
+
+        // Initialize queue load
+        loadJobs();
+    </script>
+</body>
+</html>

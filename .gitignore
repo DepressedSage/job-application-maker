@@ -1,0 +1,29 @@
+# Secrets & Environment variables
+.env
+.env.local
+
+# Python caches and compiles
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+
+# Local uploads/databases
+uploads/
+*.db
+
+# Virtual Environments
+.venv/
+venv/
+env/
+ENV/
+
+# IDE files
+.vscode/
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.swp
