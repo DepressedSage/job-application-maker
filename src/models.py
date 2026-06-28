@@ -1,6 +1,52 @@
+from dataclasses import dataclass, field as dc_field
 from pydantic import BaseModel, Field, EmailStr, HttpUrl
 from datetime import datetime
 from typing import List, Dict, Optional
+
+
+# ---------------------------------------------------------------------------
+# Temporal activity / workflow boundary types (plain dataclasses so the
+# default Temporal data converter can serialize them without a custom codec)
+# ---------------------------------------------------------------------------
+
+@dataclass
+class ApplyJobInput:
+    job_id: int
+
+@dataclass
+class ApplyJobOutput:
+    status: str          # "applied" | "skipped" | "cancelled_by_user" | "error"
+    reason: Optional[str] = None
+
+@dataclass
+class ParseResumeInput:
+    file_path: str
+
+@dataclass
+class ScrapeJobsOutput:
+    job_ids: List[int]
+    source: str
+    triggered_count: int = 0
+
+@dataclass
+class CheckRelevanceInput:
+    job_id: int
+    workflow_id: str     # written to applications.workflow_id on first activity call
+
+@dataclass
+class CheckRelevanceOutput:
+    match_score: int
+    is_relevant: bool
+    match_reason: str
+
+@dataclass
+class JobActivityInput:
+    job_id: int          # shared input for research_company, generate_cover_letter, fill_form_playwright
+
+@dataclass
+class FillFormOutput:
+    requires_review: bool
+    vnc_port: Optional[int] = None
 
 class ExperienceDetail(BaseModel):
     role: str = Field(..., description="Job Title")
