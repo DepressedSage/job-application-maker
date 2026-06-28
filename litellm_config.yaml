@@ -19,3 +19,6 @@ model_list:
       model: openai/phi4
       api_base: http://host.docker.internal:11434/v1
       api_key: "None"
+
+litellm_settings:
+  drop_params: true

@@ -22,8 +22,7 @@ from src.database import (
     update_application_status
 )
 from src.models import ProfileData, ScrapedJobData
-from src.prompts import RESUME_PARSING_PROMPT
-from src.workflows import ApplyJobWorkflow
+from src.workflows import ApplyJobWorkflow, ParseResumeWorkflow
 
 # Setup logging
 logging.basicConfig(level=logging.INFO)
@@ -149,91 +148,11 @@ async def update_settings_form(
     finally:
         release_db_connection(conn)
 
-def extract_text_from_file(file_path: str) -> str:
-    import zipfile
-    import subprocess
-    import xml.etree.ElementTree as ET
-    from pypdf import PdfReader
-
-    try:
-        import pytesseract
-        from pdf2image import convert_from_path
-        HAS_OCR = True
-    except ImportError:
-        HAS_OCR = False
-
-    try:
-        import docx2txt
-        HAS_DOCX = True
-    except ImportError:
-        HAS_DOCX = False
-
-    ext = os.path.splitext(file_path)[1].lower()
-    
-    if ext == ".pdf":
-        reader = PdfReader(file_path)
-        raw_text = ""
-        for page in reader.pages:
-            raw_text += page.extract_text() or ""
-            
-        # Fallback to OCR if text is suspiciously short (scanned PDF)
-        if len(raw_text.strip()) < 100 and HAS_OCR:
-            try:
-                images = convert_from_path(file_path)
-                ocr_text = []
-                for img in images:
-                    page_text = pytesseract.image_to_string(img)
-                    ocr_text.append(page_text)
-                return "\n".join(ocr_text)
-            except Exception as ocr_err:
-                pass
-        return raw_text
-        
-    elif ext == ".docx":
-        if HAS_DOCX:
-            return docx2txt.process(file_path)
-        else:
-            with zipfile.ZipFile(file_path) as z:
-                xml_content = z.read('word/document.xml')
-                root = ET.fromstring(xml_content)
-                namespaces = {'w': 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'}
-                paragraphs = []
-                for p in root.findall('.//w:p', namespaces):
-                    p_text = "".join(t.text for t in p.findall('.//w:t', namespaces) if t.text)
-                    paragraphs.append(p_text)
-                return "\n".join(paragraphs)
-                
-    elif ext == ".doc":
-        try:
-            result = subprocess.run(["antiword", file_path], capture_output=True, text=True, check=True)
-            return result.stdout
-        except Exception:
-            raise ValueError("Extraction of legacy .doc files requires the 'antiword' utility to be installed on the system.")
-            
-    elif ext == ".odt":
-        with zipfile.ZipFile(file_path) as z:
-            xml_content = z.read('content.xml')
-            root = ET.fromstring(xml_content)
-            texts = []
-            for elem in root.iter():
-                if elem.tag.endswith('p') or elem.tag.endswith('h'):
-                    text_parts = [t for t in elem.itertext() if t]
-                    if text_parts:
-                        texts.append("".join(text_parts))
-            return "\n".join(texts)
-            
-    elif ext in [".txt", ".rtf"]:
-        with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
-            return f.read()
-            
-    else:
-        raise ValueError(f"Unsupported file extension: {ext}")
-
-
 @app.post("/upload-resume")
 async def upload_resume(file: UploadFile = File(...)) -> ProfileData:
     """
-    Receives various resume document files, extracts text locally, and parses it into a Pydantic structure using Gemini.
+    Receives various resume document files, untracks/saves them locally, and triggers the
+    ParseResumeWorkflow via Temporal for robust orchestration and retries.
     """
     allowed_extensions = [".pdf", ".docx", ".doc", ".odt", ".txt", ".rtf"]
     ext = os.path.splitext(file.filename)[1].lower()
@@ -250,97 +169,22 @@ async def upload_resume(file: UploadFile = File(...)) -> ProfileData:
         with open(file_path, "wb") as f:
             f.write(await file.read())
 
-        # Extract text using multi-format extractor
-        raw_text = extract_text_from_file(file_path)
-
-        if not raw_text.strip():
-            raise ValueError("No text could be extracted from the uploaded file.")
-
-        # Parse text into Pydantic schema using LLM
-        prompt = RESUME_PARSING_PROMPT.format(resume_text=raw_text)
-        db_settings = get_settings()
-
-        response = litellm_client.chat.completions.create(
-            model=db_settings.get("screening_model", "gemini-flash"),
-            messages=[
-                {"role": "system", "content": "You are a resume parsing assistant. Return structured JSON conforming to the candidate schema."},
-                {"role": "user", "content": prompt}
-            ],
-            response_format={
-                "type": "json_schema",
-                "json_schema": {
-                    "name": "ProfileData",
-                    "strict": True,
-                    "schema": {
-                        "type": "object",
-                        "properties": {
-                            "name": {"type": "string"},
-                            "email": {"type": "string"},
-                            "phone": {"type": "string"},
-                            "links": {
-                                "type": "object",
-                                "properties": {
-                                    "linkedin": {"type": "string"},
-                                    "github": {"type": "string"},
-                                    "portfolio": {"type": "string"}
-                                },
-                                "required": ["linkedin", "github", "portfolio"],
-                                "additionalProperties": False
-                            },
-                            "skills": {
-                                "type": "array",
-                                "items": {"type": "string"}
-                            },
-                            "experience": {
-                                "type": "array",
-                                "items": {
-                                    "type": "object",
-                                    "properties": {
-                                        "role": {"type": "string"},
-                                        "company": {"type": "string"},
-                                        "duration": {"type": "string"},
-                                        "highlights": {
-                                            "type": "array",
-                                            "items": {"type": "string"}
-                                        }
-                                    },
-                                    "required": ["role", "company", "duration", "highlights"],
-                                    "additionalProperties": False
-                                }
-                            }
-                        },
-                        "required": ["name", "email", "phone", "links", "skills", "experience"],
-                        "additionalProperties": False
-                    }
-                }
-            },
-            temperature=0.0
+        # Connect to Temporal client and execute ParseResumeWorkflow
+        client = await get_temporal_client()
+        workflow_id = f"parse-resume-workflow-{int(os.path.getmtime(file_path))}"
+        
+        profile_dict = await client.execute_workflow(
+            "ParseResumeWorkflow",
+            file_path,
+            id=workflow_id,
+            task_queue="job-applier-task-queue"
         )
 
-        content = response.choices[0].message.content
-        logger.info(f"Parsed Resume raw response: {content}")
-
-        profile = ProfileData.model_validate_json(content)
-
-        # Update database settings with parsed details
-        conn = get_db_connection()
-        try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    UPDATE settings 
-                    SET resume_path = %s, parsed_skills = %s, target_titles = %s, updated_at = NOW()
-                    WHERE id = (SELECT id FROM settings LIMIT 1)
-                    """,
-                    (file_path, profile.skills, [profile.experience[0].role] if profile.experience else [])
-                )
-                conn.commit()
-        finally:
-            release_db_connection(conn)
-
+        # Convert the dictionary return value back into ProfileData model
+        profile = ProfileData.model_validate(profile_dict)
         return profile
     except Exception as e:
-        logger.error(f"Error parsing resume PDF: {e}")
+        logger.error(f"Error parsing resume PDF via Temporal: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to process resume: {str(e)}")
 
 @app.get("/jobs/queue")

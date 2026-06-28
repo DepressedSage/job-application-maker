@@ -5,12 +5,13 @@ from temporalio.worker import Worker
 
 from src.config import config
 from src.database import init_db
-from src.workflows import ApplyJobWorkflow
+from src.workflows import ApplyJobWorkflow, ParseResumeWorkflow
 from src.activities import (
     check_relevance,
     research_company,
     generate_cover_letter,
     fill_form_playwright,
+    parse_resume_activity,
 )
 
 # Setup logging
@@ -30,12 +31,13 @@ async def main() -> None:
     worker = Worker(
         client,
         task_queue="job-applier-task-queue",
-        workflows=[ApplyJobWorkflow],
+        workflows=[ApplyJobWorkflow, ParseResumeWorkflow],
         activities=[
             check_relevance,
             research_company,
             generate_cover_letter,
             fill_form_playwright,
+            parse_resume_activity,
         ],
     )
 

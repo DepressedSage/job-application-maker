@@ -16,10 +16,13 @@ from src.database import (
     save_company_profile,
     link_company_profile_to_application,
     get_application_details,
-    save_tailored_assets
+    save_tailored_assets,
+    get_db_connection,
+    release_db_connection
 )
 from src.models import RelevanceResult, FormAnswers, AnswerItem
 from src.prompts import (
+    RESUME_PARSING_PROMPT,
     RELEVANCE_SCREENING_PROMPT,
     COMPANY_RESEARCH_PROMPT,
     TAILORING_PROMPT
@@ -73,23 +76,7 @@ async def check_relevance(job_id: int) -> RelevanceResult:
             {"role": "system", "content": "You are a professional recruiting parser. Return structured JSON matching the requested schema."},
             {"role": "user", "content": prompt}
         ],
-        response_format={
-            "type": "json_schema",
-            "json_schema": {
-                "name": "RelevanceResult",
-                "strict": True,
-                "schema": {
-                    "type": "object",
-                    "properties": {
-                        "match_score": {"type": "integer"},
-                        "is_relevant": {"type": "boolean"},
-                        "match_reason": {"type": "string"}
-                    },
-                    "required": ["match_score", "is_relevant", "match_reason"],
-                    "additionalProperties": False
-                }
-            }
-        },
+        response_format={"type": "json_object"},
         temperature=0.0
     )
 
@@ -167,37 +154,7 @@ async def research_company(job_id: int) -> bool:
             {"role": "system", "content": "You are a professional company research assistant. Summarize the text and output structured JSON."},
             {"role": "user", "content": prompt}
         ],
-        response_format={
-            "type": "json_schema",
-            "json_schema": {
-                "name": "CompanyResearch",
-                "strict": True,
-                "schema": {
-                    "type": "object",
-                    "properties": {
-                        "company_name": {"type": "string"},
-                        "industry": {"type": "string"},
-                        "description": {"type": "string"},
-                        "key_products": {
-                            "type": "array",
-                            "items": {"type": "string"}
-                        },
-                        "business_model": {"type": "string"},
-                        "tech_stack": {
-                            "type": "array",
-                            "items": {"type": "string"}
-                        },
-                        "summary_paragraph": {"type": "string"}
-                    },
-                    "required": [
-                        "company_name", "industry", "description", 
-                        "key_products", "business_model", "tech_stack", 
-                        "summary_paragraph"
-                    ],
-                    "additionalProperties": False
-                }
-            }
-        },
+        response_format={"type": "json_object"},
         temperature=0.3
     )
 
@@ -252,33 +209,7 @@ async def generate_cover_letter(job_id: int) -> FormAnswers:
             {"role": "system", "content": "You are an expert career agent. Output structured JSON conforming to the requested schema."},
             {"role": "user", "content": prompt}
         ],
-        response_format={
-            "type": "json_schema",
-            "json_schema": {
-                "name": "TailoredAssets",
-                "strict": True,
-                "schema": {
-                    "type": "object",
-                    "properties": {
-                        "cover_letter": {"type": "string"},
-                        "q_and_a": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "question": {"type": "string"},
-                                    "answer": {"type": "string"}
-                                },
-                                "required": ["question", "answer"],
-                                "additionalProperties": False
-                            }
-                        }
-                    },
-                    "required": ["cover_letter", "q_and_a"],
-                    "additionalProperties": False
-                }
-            }
-        },
+        response_format={"type": "json_object"},
         temperature=0.7
     )
 
@@ -325,3 +256,134 @@ async def fill_form_playwright(job_id: int) -> Dict[str, Union[bool, int]]:
         "requires_review": True,
         "vnc_port": 8083
     }
+
+def extract_text_from_file(file_path: str) -> str:
+    import zipfile
+    import subprocess
+    import xml.etree.ElementTree as ET
+    import os
+    from pypdf import PdfReader
+
+    try:
+        import pytesseract
+        from pdf2image import convert_from_path
+        HAS_OCR = True
+    except ImportError:
+        HAS_OCR = False
+
+    try:
+        import docx2txt
+        HAS_DOCX = True
+    except ImportError:
+        HAS_DOCX = False
+
+    ext = os.path.splitext(file_path)[1].lower()
+    
+    if ext == ".pdf":
+        reader = PdfReader(file_path)
+        raw_text = ""
+        for page in reader.pages:
+            raw_text += page.extract_text() or ""
+            
+        # Fallback to OCR if text is suspiciously short (scanned PDF)
+        if len(raw_text.strip()) < 100 and HAS_OCR:
+            try:
+                images = convert_from_path(file_path)
+                ocr_text = []
+                for img in images:
+                    page_text = pytesseract.image_to_string(img)
+                    ocr_text.append(page_text)
+                return "\n".join(ocr_text)
+            except Exception as ocr_err:
+                pass
+        return raw_text
+        
+    elif ext == ".docx":
+        if HAS_DOCX:
+            return docx2txt.process(file_path)
+        else:
+            with zipfile.ZipFile(file_path) as z:
+                xml_content = z.read('word/document.xml')
+                root = ET.fromstring(xml_content)
+                namespaces = {'w': 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'}
+                paragraphs = []
+                for p in root.findall('.//w:p', namespaces):
+                    p_text = "".join(t.text for t in p.findall('.//w:t', namespaces) if t.text)
+                    paragraphs.append(p_text)
+                return "\n".join(paragraphs)
+                
+    elif ext == ".doc":
+        try:
+            result = subprocess.run(["antiword", file_path], capture_output=True, text=True, check=True)
+            return result.stdout
+        except Exception:
+            raise ValueError("Extraction of legacy .doc files requires the 'antiword' utility to be installed on the system.")
+            
+    elif ext == ".odt":
+        with zipfile.ZipFile(file_path) as z:
+            xml_content = z.read('content.xml')
+            root = ET.fromstring(xml_content)
+            texts = []
+            for elem in root.iter():
+                if elem.tag.endswith('p') or elem.tag.endswith('h'):
+                    text_parts = [t for t in elem.itertext() if t]
+                    if text_parts:
+                        texts.append("".join(text_parts))
+            return "\n".join(texts)
+            
+    elif ext in [".txt", ".rtf"]:
+        with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
+            return f.read()
+            
+    else:
+        raise ValueError(f"Unsupported file extension: {ext}")
+
+@activity.defn
+async def parse_resume_activity(file_path: str) -> Dict[str, Any]:
+    """
+    Temporal activity that extracts text from a resume document and parses it using an LLM.
+    """
+    logger.info(f"Extracting and parsing resume: {file_path}")
+    raw_text = extract_text_from_file(file_path)
+    if not raw_text.strip():
+        raise ValueError("No text could be extracted from the uploaded file.")
+
+    prompt = RESUME_PARSING_PROMPT.format(resume_text=raw_text)
+    db_settings = get_settings()
+
+    response = client.chat.completions.create(
+        model=db_settings.get("screening_model", "gemini-flash"),
+        messages=[
+            {"role": "system", "content": "You are a resume parsing assistant. Return structured JSON conforming to the candidate schema."},
+            {"role": "user", "content": prompt}
+        ],
+        response_format={"type": "json_object"},
+        temperature=0.0
+    )
+
+    content = response.choices[0].message.content
+    logger.info(f"Parsed Resume raw response: {content}")
+    
+    profile_dict = json.loads(content)
+
+    # Update database settings with parsed details
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE settings 
+                SET resume_path = %s, parsed_skills = %s, target_titles = %s, updated_at = NOW()
+                WHERE id = (SELECT id FROM settings LIMIT 1)
+                """,
+                (
+                    file_path, 
+                    profile_dict.get("skills", []), 
+                    [profile_dict["experience"][0]["role"]] if profile_dict.get("experience") else []
+                )
+            )
+            conn.commit()
+    finally:
+        release_db_connection(conn)
+
+    return profile_dict

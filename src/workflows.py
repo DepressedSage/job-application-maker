@@ -1,5 +1,5 @@
 from datetime import timedelta
-from typing import Dict
+from typing import Dict, Any
 from temporalio import workflow
 
 # import activities dynamically inside workflow namespace
@@ -9,6 +9,7 @@ with workflow.unsafe.imports_passed_through():
         research_company,
         generate_cover_letter,
         fill_form_playwright,
+        parse_resume_activity,
     )
 
 @workflow.defn(name="ApplyJobWorkflow")
@@ -73,3 +74,13 @@ class ApplyJobWorkflow:
                 return {"status": "cancelled_by_user"}
 
         return {"status": "applied"}
+
+@workflow.defn(name="ParseResumeWorkflow")
+class ParseResumeWorkflow:
+    @workflow.run
+    async def run(self, file_path: str) -> Dict[str, Any]:
+        return await workflow.execute_activity(
+            parse_resume_activity,
+            file_path,
+            schedule_to_close_timeout=timedelta(minutes=5)
+        )
