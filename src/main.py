@@ -21,8 +21,8 @@ from src.database import (
     save_scraped_job,
     update_application_status
 )
-from src.models import ProfileData, ScrapedJobData
-from src.workflows import ApplyJobWorkflow, ParseResumeWorkflow
+from src.models import ProfileData, ScrapedJobData, ParseResumeInput
+from src.workflows import ApplyJobWorkflow, ParseResumeWorkflow, ScrapeJobsWorkflow
 
 # Setup logging
 logging.basicConfig(level=logging.INFO)
@@ -169,15 +169,18 @@ async def upload_resume(file: UploadFile = File(...)) -> ProfileData:
         with open(file_path, "wb") as f:
             f.write(await file.read())
 
-        # Connect to Temporal client and execute ParseResumeWorkflow
+        # Start ParseResumeWorkflow and await its result.
+        # Using execute_workflow (which is start + wait) is acceptable here
+        # because resume parsing is synchronous from the user's perspective
+        # and the timeout is short (5 min start_to_close on the activity).
         client = await get_temporal_client()
         workflow_id = f"parse-resume-workflow-{int(os.path.getmtime(file_path))}"
-        
+
         profile_dict = await client.execute_workflow(
-            "ParseResumeWorkflow",
-            file_path,
+            ParseResumeWorkflow.run,
+            ParseResumeInput(file_path=file_path),
             id=workflow_id,
-            task_queue="job-applier-task-queue"
+            task_queue="job-applier-task-queue",
         )
 
         # Convert the dictionary return value back into ProfileData model
@@ -236,15 +239,13 @@ async def approve_job(job_id: int) -> Dict[str, str]:
                 raise HTTPException(status_code=404, detail="Active workflow not found for this application.")
             workflow_id = row[0]
 
-        # Connect to temporal client and send signal
+        # Send approval signal — the workflow owns the final "applied" DB write.
+        # Do NOT update the DB here: the workflow may still fail after receiving
+        # the signal, which would leave the DB showing "applied" incorrectly.
         client = await get_temporal_client()
         handle = client.get_workflow_handle(workflow_id)
-        # Send user approval signal
         await handle.signal(ApplyJobWorkflow.user_approve_submission, True)
-        
-        # Manually update state in DB
-        update_application_status(job_id, "applied")
-        return {"status": "submission approved and workflow completed"}
+        return {"status": "approval signal sent"}
     except Exception as e:
         logger.error(f"Error signaling approval for job {job_id}: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -264,12 +265,11 @@ async def skip_job(job_id: int) -> Dict[str, str]:
             workflow_id = row[0] if row else None
 
         if workflow_id:
+            # Send skip signal — the workflow owns the final "skipped" DB write.
             client = await get_temporal_client()
             handle = client.get_workflow_handle(workflow_id)
             await handle.signal(ApplyJobWorkflow.user_approve_submission, False)
-
-        update_application_status(job_id, "skipped")
-        return {"status": "job skipped"}
+        return {"status": "skip signal sent"}
     except Exception as e:
         logger.error(f"Error signaling skip for job {job_id}: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -279,141 +279,24 @@ async def skip_job(job_id: int) -> Dict[str, str]:
 @app.post("/scrape/trigger")
 async def trigger_scrape() -> Dict[str, str]:
     """
-    Triggers scraping logic. If APIFY_TOKEN is set, it checks target_portals.
-    For specialized Naukri scrapes, it uses epic-scrapers/naukri-scraper.
-    If multiple portals are selected, it falls back to webscrap18/job-scraper.
-    If APIFY_TOKEN is not set, it falls back to mock jobs.
+    Triggers the scraping workflow statefully via Temporal.
+    This offloads long-running scraper network calls and child workflow dispatches
+    to the Temporal orchestration system.
     """
     try:
-        jobs_to_ingest: List[ScrapedJobData] = []
-        
-        if config.APIFY_TOKEN:
-            logger.info("APIFY_TOKEN found. Triggering live scraping on Apify...")
-            apify_client = ApifyClient(token=config.APIFY_TOKEN)
-            
-            # Fetch target criteria from settings
-            settings = get_settings()
-            target_titles = settings.get("target_titles") or ["AI Engineer"]
-            location = settings.get("location_filters") or "Remote"
-            target_portals = settings.get("target_portals") or ["naukri"]
-            max_items = settings.get("max_jobs_to_scrape") or 10
-            
-            # Normalization helper for dates
-            def parse_scraped_date(date_str: Optional[str]) -> datetime:
-                if not date_str:
-                    from datetime import datetime, timezone
-                    return datetime.now(timezone.utc)
-                try:
-                    from datetime import datetime
-                    return datetime.fromisoformat(date_str.replace("Z", "+00:00"))
-                except:
-                    from datetime import datetime, timezone
-                    return datetime.now(timezone.utc)
-
-            # Route based on selected portals toggle
-            if len(target_portals) == 1 and "naukri" in target_portals:
-                logger.info("Only 'naukri' selected. Triggering specialized epic-scrapers/naukri-scraper...")
-                clean_title = target_titles[0].lower().replace(" ", "-").replace("/", "-")
-                clean_location = location.lower().replace(" ", "-").replace("/", "-")
-                search_url = f"https://www.naukri.com/{clean_title}-jobs-in-{clean_location}"
-                
-                run = apify_client.actor("epic-scrapers/naukri-scraper").call(
-                    run_input={
-                        "searchUrl": search_url,
-                        "maxItems": max_items
-                    }
-                )
-                
-                dataset_items = apify_client.dataset(run["defaultDatasetId"]).list_items().items
-                logger.info(f"Retrieved {len(dataset_items)} jobs from epic-scrapers/naukri-scraper.")
-                
-                for item in dataset_items:
-                    try:
-                        job_data = ScrapedJobData(
-                            title=item.get("title") or item.get("jobTitle") or "Unknown Title",
-                            company_name=item.get("companyName") or item.get("company") or "Unknown Company",
-                            job_url=item.get("jobUrl") or item.get("url") or item.get("applyUrl"),
-                            description=item.get("description") or item.get("jobDescription") or "No Description Provided.",
-                            location=item.get("location") or item.get("jobLocation") or "India",
-                            salary_range=item.get("salary") or item.get("salaryRange"),
-                            experience_required=item.get("experience") or item.get("experienceRequired"),
-                            source="naukri",
-                            posted_date=parse_scraped_date(item.get("postedDate") or item.get("postDate"))
-                        )
-                        jobs_to_ingest.append(job_data)
-                    except Exception as e:
-                        logger.warning(f"Failed to map epic-scrapers job item: {e}. Item: {item}")
-            else:
-                logger.info(f"Multi-portals selected: {target_portals}. Triggering webscrap18/job-scraper...")
-                # Map standard platforms matching webscrap18 query schemas
-                platforms = [p.lower() for p in target_portals if p.lower() in ["linkedin", "glassdoor", "naukri", "google", "bayt"]]
-                if not platforms:
-                    platforms = ["naukri"]
-                
-                run = apify_client.actor("webscrap18/job-scraper").call(
-                    run_input={
-                        "queries": target_titles,
-                        "locations": [location],
-                        "platforms": platforms,
-                        "maxItems": max_items
-                    }
-                )
-                
-                dataset_items = apify_client.dataset(run["defaultDatasetId"]).list_items().items
-                logger.info(f"Retrieved {len(dataset_items)} jobs from webscrap18/job-scraper.")
-                
-                for item in dataset_items:
-                    try:
-                        job_data = ScrapedJobData(
-                            title=item.get("title") or item.get("jobTitle") or "Unknown Title",
-                            company_name=item.get("company") or item.get("companyName") or "Unknown Company",
-                            job_url=item.get("url") or item.get("jobUrl") or item.get("applyUrl"),
-                            description=item.get("description") or item.get("jobDescription") or "No Description Provided.",
-                            location=item.get("location") or item.get("jobLocation") or "Not Specified",
-                            salary_range=item.get("salary") or item.get("salaryRange"),
-                            experience_required=item.get("experience") or item.get("experienceRequired"),
-                            source=item.get("source") or "linkedin",
-                            posted_date=parse_scraped_date(item.get("postedDate") or item.get("postDate"))
-                        )
-                        jobs_to_ingest.append(job_data)
-                    except Exception as e:
-                        logger.warning(f"Failed to map webscrap18 job item: {e}. Item: {item}")
-        else:
-            logger.info("APIFY_TOKEN not found. Falling back to test mock job.")
-            jobs_to_ingest = [
-                ScrapedJobData(
-                    title="AI Agent Engineer",
-                    company_name="InnateAI",
-                    job_url="https://www.naukri.com/job-listings-ai-agent-engineer-1",
-                    description="We are seeking an engineer to build Multi-agent loops using Python and LangGraph, knowledge graphs using Neo4j.",
-                    location="Noida, India",
-                    salary_range="15-25 LPA",
-                    experience_required="2-4 Years",
-                    source="naukri",
-                    posted_date="2026-06-27T10:00:00Z"
-                )
-            ]
-
-        # Trigger temporal workflows for ingested jobs
+        import time
         client = await get_temporal_client()
-        started_count = 0
+        workflow_id = f"scrape-jobs-workflow-{int(time.time())}"
         
-        for job in jobs_to_ingest:
-            job_id = save_scraped_job(job)
-            if job_id:
-                workflow_id = f"apply-job-workflow-{job_id}"
-                await client.start_workflow(
-                    "ApplyJobWorkflow",
-                    job_id,
-                    id=workflow_id,
-                    task_queue="job-applier-task-queue"
-                )
-                update_application_status(job_id, "scraped", workflow_id=workflow_id)
-                started_count += 1
-
-        return {"status": f"Successfully ingested scraped jobs. Started {started_count} workflows."}
+        # Start ScrapeJobsWorkflow asynchronously and return immediately to the frontend
+        await client.start_workflow(
+            ScrapeJobsWorkflow.run,
+            id=workflow_id,
+            task_queue="job-applier-task-queue",
+        )
+        return {"status": "Scraping workflow triggered successfully."}
     except Exception as e:
-        logger.error(f"Scraping trigger error: {e}")
+        logger.error(f"Failed to trigger scraping workflow via Temporal: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 if __name__ == "__main__":
