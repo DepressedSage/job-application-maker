@@ -3,223 +3,342 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Job Applier Platform - Settings</title>
+    <meta name="description" content="JobApplier.AI – Configure your resume, matching criteria, AI models and notifications.">
+    <title>JobApplier.AI — Settings</title>
     <link rel="stylesheet" href="/static/css/style.css">
-    <style>
-        .settings-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 2rem;
-            padding: 2rem;
-            max-width: 1200px;
-            margin: 0 auto;
-        }
-        .card {
-            background-color: var(--bg-card);
-            border: 1px solid var(--border-color);
-            border-radius: 12px;
-            padding: 2rem;
-        }
-        .tags-input {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 0.5rem;
-            padding: 0.5rem;
-            border: 1px solid var(--border-color);
-            border-radius: 8px;
-            background: rgba(255,255,255,0.02);
-        }
-        .tag {
-            background-color: var(--accent-primary);
-            color: white;
-            padding: 0.25rem 0.5rem;
-            border-radius: 4px;
-            font-size: 0.8rem;
-            display: flex;
-            align-items: center;
-            gap: 0.25rem;
-        }
-        .upload-zone {
-            border: 2px dashed var(--border-color);
-            padding: 2rem;
-            text-align: center;
-            border-radius: 8px;
-            cursor: pointer;
-            transition: border-color 0.2s;
-        }
-        .upload-zone:hover {
-            border-color: var(--accent-primary);
-        }
-    </style>
 </head>
 <body>
     <div class="app-container">
         <header>
-            <div class="logo">⚡ JobApplier.AI</div>
+            <div class="logo"><span class="logo-icon">⚡</span> JobApplier.AI</div>
             <nav>
                 <a href="/">Queue</a>
                 <a href="/settings" class="active">Settings</a>
             </nav>
         </header>
 
-        <div class="settings-grid">
-            <!-- Left Panel: Resume Upload & Parsed Info -->
-            <div class="card">
-                <h2 style="margin-bottom: 1.5rem;">Resume Settings</h2>
-                <div class="upload-zone" onclick="document.getElementById('file-input').click()">
-                    <p>Drag and drop or click to upload your resume (PDF, DOCX, DOC, ODT, or TXT format)</p>
-                    <input type="file" id="file-input" style="display: none;" accept=".pdf,.docx,.doc,.odt,.txt,.rtf" onchange="uploadResume(this)">
-                </div>
-
-                <div id="parsed-profile" style="margin-top: 2rem; display: none;">
-                    <h3>Parsed Profile Summary</h3>
-                    <div style="background: rgba(255,255,255,0.02); padding: 1rem; border-radius: 8px; margin-top: 1rem; font-size: 0.9rem;">
-                        <p><strong>Name:</strong> <span id="profile-name"></span></p>
-                        <p><strong>Email:</strong> <span id="profile-email"></span></p>
-                        <p><strong>Phone:</strong> <span id="profile-phone"></span></p>
-                        <p style="margin-top: 0.5rem;"><strong>Skills parsed:</strong></p>
-                        <div class="tags-input" id="profile-skills" style="margin-top: 0.25rem;"></div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Right Panel: Configurations & Advanced Criteria Form -->
-            <div class="card">
-                <h2 style="margin-bottom: 1.5rem;">Matching & Filters Settings</h2>
-                <form id="settings-form" onsubmit="saveSettings(event)">
-                    <div class="form-group">
-                        <label>Target Job Titles (comma separated)</label>
-                        <input type="text" name="target_titles" class="form-control" value="{{ settings.target_titles|join(', ') if settings.target_titles else '' }}">
-                    </div>
-
-                    <div class="form-group">
-                        <label>Required Skills (Must Have)</label>
-                        <input type="text" name="required_keywords" class="form-control" value="{{ settings.required_keywords|join(', ') if settings.required_keywords else '' }}">
-                    </div>
-
-                    <div class="form-group">
-                        <label>Preferred Skills (Nice to Have)</label>
-                        <input type="text" name="preferred_keywords" class="form-control" value="{{ settings.preferred_keywords|join(', ') if settings.preferred_keywords else '' }}">
-                    </div>
-
-                    <div class="form-group">
-                        <label>Deal-Breaker Keywords (Exclude)</label>
-                        <input type="text" name="excluded_keywords" class="form-control" value="{{ settings.excluded_keywords|join(', ') if settings.excluded_keywords else '' }}">
-                    </div>
-
-                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
-                        <div class="form-group">
-                            <label>Minimum Salary Expectation (CTC)</label>
-                            <input type="number" name="min_salary" class="form-control" value="{{ settings.min_salary or 0 }}">
-                        </div>
-                        <div class="form-group">
-                            <label>Match Threshold Score (0-100)</label>
-                            <input type="number" name="match_threshold" class="form-control" min="0" max="100" value="{{ settings.match_threshold or 75 }}">
-                        </div>
-                    </div>
-
-                    <div class="form-group">
-                        <label>Location Filter (e.g. Remote, Noida, Delhi NCR)</label>
-                        <input type="text" name="location_filters" class="form-control" value="{{ settings.location_filters or '' }}">
-                    </div>
-
-                    <div class="form-group">
-                        <label>Experience Level Requirement</label>
-                        <input type="text" name="experience_level" class="form-control" value="{{ settings.experience_level or '' }}">
-                    </div>
-
-                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
-                        <div class="form-group">
-                            <label>Screening & Research Model</label>
-                            <select name="screening_model" class="form-control" style="background-color: #2b2b2b; color: white; border: 1px solid var(--border-color); border-radius: 8px; padding: 0.5rem; height: 38px; width: 100%;">
-                                <option value="gemini-3.5-flash" {% if settings.screening_model == 'gemini-3.5-flash' %}selected{% endif %}>Gemini 3.5 Flash (Cloud)</option>
-                                <option value="gemini-flash" {% if settings.screening_model == 'gemini-flash' or not settings.screening_model %}selected{% endif %}>Gemini 2.0 Flash (Cloud)</option>
-                                <option value="groq-llama" {% if settings.screening_model == 'groq-llama' %}selected{% endif %}>Groq LLaMA 3.3 70B (Cloud)</option>
-                                <option value="phi-4" {% if settings.screening_model == 'phi-4' %}selected{% endif %}>Local Phi-4 14B (Ollama)</option>
-                            </select>
-                        </div>
-                        <div class="form-group">
-                            <label>Resume & Cover Letter Tailoring Model</label>
-                            <select name="tailoring_model" class="form-control" style="background-color: #2b2b2b; color: white; border: 1px solid var(--border-color); border-radius: 8px; padding: 0.5rem; height: 38px; width: 100%;">
-                                <option value="gemini-3.5-flash" {% if settings.tailoring_model == 'gemini-3.5-flash' %}selected{% endif %}>Gemini 3.5 Flash (Cloud)</option>
-                                <option value="gemini-flash" {% if settings.tailoring_model == 'gemini-flash' %}selected{% endif %}>Gemini 2.0 Flash (Cloud)</option>
-                                <option value="groq-llama" {% if settings.tailoring_model == 'groq-llama' %}selected{% endif %}>Groq LLaMA 3.3 70B (Cloud)</option>
-                                <option value="phi-4" {% if settings.tailoring_model == 'phi-4' or not settings.tailoring_model %}selected{% endif %}>Local Phi-4 14B (Ollama)</option>
-                            </select>
-                        </div>
-                    </div>
-
-                    <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 1rem;">
-                        <div class="form-group">
-                            <label>Webhook URL (Slack/Telegram Integration)</label>
-                            <input type="text" name="webhook_url" class="form-control" placeholder="https://hooks.slack.com/services/..." value="{{ settings.webhook_url or '' }}">
-                        </div>
-                        <div class="form-group">
-                            <label>Max Scraped Jobs</label>
-                            <input type="number" name="max_jobs_to_scrape" class="form-control" min="1" max="100" value="{{ settings.max_jobs_to_scrape or 10 }}">
-                        </div>
-                    </div>
-
-                    <button type="submit" class="btn btn-primary" style="width: 100%; margin-top: 1rem;">Save Configurations</button>
-                </form>
+        <!-- Sticky step progress bar -->
+        <div class="settings-progress-bar">
+            <div class="settings-steps-track">
+                <a href="#step-1" class="step-item" id="nav-step-1">
+                    <span class="step-number" id="num-1">1</span>
+                    <span class="step-label">Resume</span>
+                </a>
+                <div class="step-connector"></div>
+                <a href="#step-2" class="step-item" id="nav-step-2">
+                    <span class="step-number" id="num-2">2</span>
+                    <span class="step-label">Matching Criteria</span>
+                </a>
+                <div class="step-connector"></div>
+                <a href="#step-3" class="step-item" id="nav-step-3">
+                    <span class="step-number" id="num-3">3</span>
+                    <span class="step-label">AI Models</span>
+                </a>
+                <div class="step-connector"></div>
+                <a href="#step-4" class="step-item" id="nav-step-4">
+                    <span class="step-number" id="num-4">4</span>
+                    <span class="step-label">Notifications & Save</span>
+                </a>
             </div>
         </div>
+
+        <!-- Scrollable settings body -->
+        <div class="settings-page-scroll">
+            <form id="settings-form" onsubmit="saveSettings(event)">
+                <div class="settings-page">
+
+                    <!-- ─────────────────────────────────────────────────────
+                         STEP 1: Resume Upload
+                         ───────────────────────────────────────────────────── -->
+                    <div class="step-card" id="step-1">
+                        <div class="step-card-header">
+                            <div class="step-card-number">1</div>
+                            <div class="step-card-title">
+                                <h3>Upload Your Resume</h3>
+                                <p>Upload your resume PDF so the AI can parse your skills and profile information.</p>
+                            </div>
+                        </div>
+                        <div class="step-card-body">
+                            <div class="upload-zone" id="upload-zone" onclick="document.getElementById('file-input').click()">
+                                <span class="upload-icon">📄</span>
+                                <p id="upload-text">Drag and drop or click to upload your resume</p>
+                                <p class="upload-hint">Supports PDF, DOCX, DOC, ODT, TXT, RTF</p>
+                                <input type="file" id="file-input" style="display: none;" accept=".pdf,.docx,.doc,.odt,.txt,.rtf" onchange="uploadResume(this)">
+                            </div>
+
+                            <div id="parsed-profile" class="profile-preview" style="display: none;">
+                                <h4>✅ Parsed Profile</h4>
+                                <p><strong>Name:</strong> <span id="profile-name"></span></p>
+                                <p><strong>Email:</strong> <span id="profile-email"></span></p>
+                                <p><strong>Phone:</strong> <span id="profile-phone"></span></p>
+                                <p style="margin-top: 0.75rem;"><strong>Skills Detected:</strong></p>
+                                <div class="tags-input" id="profile-skills" style="margin-top: 0.4rem; border: none; padding: 0; background: transparent;"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ─────────────────────────────────────────────────────
+                         STEP 2: Matching Criteria
+                         ───────────────────────────────────────────────────── -->
+                    <div class="step-card" id="step-2">
+                        <div class="step-card-header">
+                            <div class="step-card-number">2</div>
+                            <div class="step-card-title">
+                                <h3>Matching Criteria</h3>
+                                <p>Define your target roles, skill requirements, and scoring threshold for filtering jobs.</p>
+                            </div>
+                        </div>
+                        <div class="step-card-body">
+                            <div class="form-group">
+                                <label>Target Job Titles <span style="color: var(--text-muted); font-weight: 400;">(comma separated)</span></label>
+                                <input type="text" name="target_titles" class="form-control" placeholder="e.g. Software Engineer, Backend Developer, ML Engineer" value="{{ settings.target_titles|join(', ') if settings.target_titles else '' }}">
+                            </div>
+
+                            <div class="form-group">
+                                <label>Required Skills <span style="color: var(--text-muted); font-weight: 400;">(must have — comma separated)</span></label>
+                                <input type="text" name="required_keywords" class="form-control" placeholder="e.g. Python, FastAPI, PostgreSQL" value="{{ settings.required_keywords|join(', ') if settings.required_keywords else '' }}">
+                            </div>
+
+                            <div class="form-group">
+                                <label>Preferred Skills <span style="color: var(--text-muted); font-weight: 400;">(nice to have)</span></label>
+                                <input type="text" name="preferred_keywords" class="form-control" placeholder="e.g. Docker, Kubernetes, React" value="{{ settings.preferred_keywords|join(', ') if settings.preferred_keywords else '' }}">
+                            </div>
+
+                            <div class="form-group">
+                                <label>Deal-Breaker Keywords <span style="color: var(--text-muted); font-weight: 400;">(exclude these)</span></label>
+                                <input type="text" name="excluded_keywords" class="form-control" placeholder="e.g. C++, COBOL, .NET" value="{{ settings.excluded_keywords|join(', ') if settings.excluded_keywords else '' }}">
+                            </div>
+
+                            <div class="two-col-grid">
+                                <div class="form-group">
+                                    <label>Location Filter</label>
+                                    <input type="text" name="location_filters" class="form-control" placeholder="e.g. Remote, Noida, Delhi NCR" value="{{ settings.location_filters or '' }}">
+                                </div>
+                                <div class="form-group">
+                                    <label>Experience Level</label>
+                                    <input type="text" name="experience_level" class="form-control" placeholder="e.g. 0–2 years, Senior, Mid-Level" value="{{ settings.experience_level or '' }}">
+                                </div>
+                            </div>
+
+                            <div class="two-col-grid">
+                                <div class="form-group">
+                                    <label>Minimum Salary Expectation (CTC)</label>
+                                    <input type="number" name="min_salary" class="form-control" placeholder="e.g. 800000" value="{{ settings.min_salary or 0 }}">
+                                </div>
+                                <div class="form-group">
+                                    <label>Match Threshold Score <span style="color: var(--text-muted); font-weight: 400;">(0–100)</span></label>
+                                    <input type="number" name="match_threshold" class="form-control" min="0" max="100" placeholder="75" value="{{ settings.match_threshold or 75 }}">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ─────────────────────────────────────────────────────
+                         STEP 3: AI Models
+                         ───────────────────────────────────────────────────── -->
+                    <div class="step-card" id="step-3">
+                        <div class="step-card-header">
+                            <div class="step-card-number">3</div>
+                            <div class="step-card-title">
+                                <h3>AI Model Routing</h3>
+                                <p>Choose which LLM handles screening & research vs. cover letter tailoring. Cloud models are faster; local models are private.</p>
+                            </div>
+                        </div>
+                        <div class="step-card-body">
+                            <div class="two-col-grid">
+                                <div class="form-group">
+                                    <label>Screening &amp; Research Model</label>
+                                    <select name="screening_model" class="form-control">
+                                        <option value="gemini-3.5-flash" {% if settings.screening_model == 'gemini-3.5-flash' %}selected{% endif %}>Gemini 3.5 Flash (Cloud)</option>
+                                        <option value="gemini-flash" {% if settings.screening_model == 'gemini-flash' or not settings.screening_model %}selected{% endif %}>Gemini 2.0 Flash (Cloud)</option>
+                                        <option value="groq-llama" {% if settings.screening_model == 'groq-llama' %}selected{% endif %}>Groq LLaMA 3.3 70B (Cloud)</option>
+                                        <option value="phi-4" {% if settings.screening_model == 'phi-4' %}selected{% endif %}>Local Phi-4 14B (Ollama)</option>
+                                    </select>
+                                    <span style="font-size: 0.73rem; color: var(--text-muted);">Used for relevance scoring &amp; web research</span>
+                                </div>
+                                <div class="form-group">
+                                    <label>Cover Letter Tailoring Model</label>
+                                    <select name="tailoring_model" class="form-control">
+                                        <option value="gemini-3.5-flash" {% if settings.tailoring_model == 'gemini-3.5-flash' %}selected{% endif %}>Gemini 3.5 Flash (Cloud)</option>
+                                        <option value="gemini-flash" {% if settings.tailoring_model == 'gemini-flash' %}selected{% endif %}>Gemini 2.0 Flash (Cloud)</option>
+                                        <option value="groq-llama" {% if settings.tailoring_model == 'groq-llama' %}selected{% endif %}>Groq LLaMA 3.3 70B (Cloud)</option>
+                                        <option value="phi-4" {% if settings.tailoring_model == 'phi-4' or not settings.tailoring_model %}selected{% endif %}>Local Phi-4 14B (Ollama)</option>
+                                    </select>
+                                    <span style="font-size: 0.73rem; color: var(--text-muted);">Used for personalized cover letter generation</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ─────────────────────────────────────────────────────
+                         STEP 4: Notifications & Save
+                         ───────────────────────────────────────────────────── -->
+                    <div class="step-card" id="step-4">
+                        <div class="step-card-header">
+                            <div class="step-card-number">4</div>
+                            <div class="step-card-title">
+                                <h3>Notifications &amp; Save</h3>
+                                <p>Optionally set a Slack or Telegram webhook to get notified when a job is ready for your review.</p>
+                            </div>
+                        </div>
+                        <div class="step-card-body">
+                            <div class="two-col-grid">
+                                <div class="form-group">
+                                    <label>Webhook URL <span style="color: var(--text-muted); font-weight: 400;">(Slack / Telegram)</span></label>
+                                    <input type="text" name="webhook_url" class="form-control" placeholder="https://hooks.slack.com/services/…" value="{{ settings.webhook_url or '' }}">
+                                </div>
+                                <div class="form-group">
+                                    <label>Max Jobs to Scrape</label>
+                                    <input type="number" name="max_jobs_to_scrape" class="form-control" min="1" max="100" placeholder="10" value="{{ settings.max_jobs_to_scrape or 10 }}">
+                                </div>
+                            </div>
+
+                            <div style="display: flex; align-items: center; gap: 1rem; padding: 1rem; background: var(--accent-subtle); border-radius: 8px; margin-top: 0.5rem;">
+                                <span style="font-size: 1.25rem;">💡</span>
+                                <p style="font-size: 0.8rem; color: var(--text-secondary); line-height: 1.6;">
+                                    Your settings are saved to the database and will persist between scraper runs. The scraper can also be triggered from the <a href="/" style="color: var(--accent-primary); text-decoration: none; font-weight: 600;">Queue page</a>.
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Save Button -->
+                    <div class="settings-save-row">
+                        <button type="submit" class="btn btn-primary" id="save-btn">
+                            Save All Configurations
+                        </button>
+                    </div>
+
+                </div><!-- /settings-page -->
+            </form>
+        </div><!-- /settings-page-scroll -->
     </div>
 
     <script>
+        // ─── Upload Resume ────────────────────────────────────────────────
         async function uploadResume(input) {
             if (!input.files || input.files.length === 0) return;
             const file = input.files[0];
             const formData = new FormData();
             formData.append("file", file);
 
-            const statusZone = document.querySelector('.upload-zone p');
-            statusZone.innerText = "Parsing resume PDF... please wait.";
+            const uploadText = document.getElementById('upload-text');
+            const zone = document.getElementById('upload-zone');
+            uploadText.textContent = "Parsing resume… please wait.";
+            zone.style.opacity = '0.7';
 
             try {
-                const res = await fetch("/upload-resume", {
-                    method: "POST",
-                    body: formData
-                });
-                if (!res.ok) throw new Error("Failed parsing resume PDF file");
-                
-                const profile = await res.json();
-                statusZone.innerText = "Resume uploaded and parsed successfully.";
+                const res = await fetch("/upload-resume", { method: "POST", body: formData });
+                if (!res.ok) throw new Error("Failed parsing resume file");
 
-                // Populate preview
-                document.getElementById("profile-name").innerText = profile.name;
-                document.getElementById("profile-email").innerText = profile.email;
-                document.getElementById("profile-phone").innerText = profile.phone;
-                
+                const profile = await res.json();
+                uploadText.textContent = `✅ ${file.name} uploaded & parsed.`;
+                zone.style.opacity = '1';
+
+                document.getElementById("profile-name").textContent = profile.name;
+                document.getElementById("profile-email").textContent = profile.email;
+                document.getElementById("profile-phone").textContent = profile.phone;
+
                 const skillsContainer = document.getElementById("profile-skills");
-                skillsContainer.innerHTML = profile.skills.map(s => `
-                    <span class="tag">${s}</span>
-                `).join('');
+                skillsContainer.innerHTML = profile.skills.map(s => `<span class="tag">${s}</span>`).join('');
 
                 document.getElementById("parsed-profile").style.display = "block";
+                markStepDone(1);
             } catch (err) {
                 console.error("Upload failed:", err);
-                statusZone.innerText = "Error parsing PDF. Try again.";
+                uploadText.textContent = "❌ Error parsing file. Please try again.";
+                zone.style.opacity = '1';
             }
         }
 
+        // ─── Save Settings ────────────────────────────────────────────────
         async function saveSettings(event) {
             event.preventDefault();
+            const btn = document.getElementById('save-btn');
+            btn.disabled = true;
+            btn.textContent = 'Saving…';
+
             const form = document.getElementById("settings-form");
             const formData = new FormData(form);
 
             try {
-                const res = await fetch("/settings", {
-                    method: "POST",
-                    body: formData
-                });
+                const res = await fetch("/settings", { method: "POST", body: formData });
                 const result = await res.json();
-                alert(result.status);
+                showToast(result.status || 'Settings saved!', 'success');
+                [2, 3, 4].forEach(markStepDone);
             } catch (err) {
                 console.error("Save settings failed:", err);
-                alert("Failed to save settings configurations.");
+                showToast("Failed to save settings.", 'error');
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Save All Configurations';
             }
         }
+
+        // ─── Step Progress Helpers ────────────────────────────────────────
+        function markStepDone(n) {
+            const el = document.getElementById(`num-${n}`);
+            if (el) {
+                el.textContent = '✓';
+                el.style.background = 'var(--accent-dim)';
+                el.style.borderColor = 'var(--border-active)';
+                el.style.color = 'var(--accent-primary)';
+            }
+            const nav = document.getElementById(`nav-step-${n}`);
+            if (nav) nav.style.color = 'var(--accent-primary)';
+        }
+
+        // Highlight the step in the progress bar as user scrolls
+        const stepIds = ['step-1', 'step-2', 'step-3', 'step-4'];
+        const observer = new IntersectionObserver((entries) => {
+            entries.forEach(entry => {
+                const idx = stepIds.indexOf(entry.target.id) + 1;
+                const navEl = document.getElementById(`nav-step-${idx}`);
+                if (!navEl) return;
+                if (entry.isIntersecting) {
+                    navEl.style.color = 'var(--text-primary)';
+                } else {
+                    // Only dim if not done
+                    const numEl = document.getElementById(`num-${idx}`);
+                    if (numEl && numEl.textContent !== '✓') {
+                        navEl.style.color = '';
+                    }
+                }
+            });
+        }, { threshold: 0.3 });
+
+        stepIds.forEach(id => {
+            const el = document.getElementById(id);
+            if (el) observer.observe(el);
+        });
+
+        // ─── Toast Notification ───────────────────────────────────────────
+        function showToast(message, type = 'success') {
+            const existing = document.getElementById('toast');
+            if (existing) existing.remove();
+
+            const toast = document.createElement('div');
+            toast.id = 'toast';
+            toast.style.cssText = `
+                position: fixed; bottom: 1.5rem; right: 1.5rem; z-index: 999;
+                background: ${type === 'success' ? 'rgba(94, 196, 122, 0.12)' : 'rgba(224, 100, 100, 0.12)'};
+                color: ${type === 'success' ? 'var(--success)' : 'var(--danger)'};
+                border: 1px solid ${type === 'success' ? 'rgba(94, 196, 122, 0.2)' : 'rgba(224, 100, 100, 0.2)'};
+                padding: 0.75rem 1.25rem; border-radius: 8px; font-size: 0.85rem;
+                font-weight: 600; font-family: inherit; backdrop-filter: blur(8px);
+                animation: fadeIn 0.2s ease;
+            `;
+            toast.textContent = message;
+            document.body.appendChild(toast);
+            setTimeout(() => toast.remove(), 3500);
+        }
     </script>
+
+    <style>
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(6px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
+    </style>
 </body>
 </html>

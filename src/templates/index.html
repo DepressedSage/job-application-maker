@@ -3,13 +3,14 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Job Applier Platform - Dashboard</title>
+    <meta name="description" content="JobApplier.AI – Monitor your AI-powered job application queue, review matches and confirm submissions.">
+    <title>JobApplier.AI — Queue</title>
     <link rel="stylesheet" href="/static/css/style.css">
 </head>
 <body>
     <div class="app-container">
         <header>
-            <div class="logo">⚡ JobApplier.AI</div>
+            <div class="logo"><span class="logo-icon">⚡</span> JobApplier.AI</div>
             <nav>
                 <a href="/" class="active">Queue</a>
                 <a href="/settings">Settings</a>
@@ -19,11 +20,13 @@
         <div class="dashboard-grid">
             <!-- Sidebar: Job matches queue -->
             <div class="sidebar">
-                <div class="queue-header">Match Queue</div>
+                <div class="queue-header">
+                    Match Queue
+                    <span class="queue-header-count" id="queue-count">0</span>
+                </div>
                 <div id="job-list" class="job-list">
-                    <!-- Loaded dynamically via js -->
-                    <div style="padding: 1.5rem; text-align: center; color: var(--text-secondary);">
-                        Loading jobs...
+                    <div style="padding: 2rem 1.25rem; text-align: center; color: var(--text-muted); font-size: 0.85rem;">
+                        Loading queue…
                     </div>
                 </div>
             </div>
@@ -38,24 +41,25 @@
                     </div>
                     <div class="metric-card">
                         <span class="metric-label">Pending Review</span>
-                        <span class="metric-value">{{ pending_review }}</span>
+                        <span class="metric-value" style="color: var(--warning);">{{ pending_review }}</span>
                     </div>
                     <div class="metric-card">
                         <span class="metric-label">Applied</span>
-                        <span class="metric-value" style="color: var(--success);">{{ applied_jobs }}</span>
+                        <span class="metric-value applied">{{ applied_jobs }}</span>
                     </div>
                     <div class="metric-card">
                         <span class="metric-label">Skipped</span>
-                        <span class="metric-value" style="color: var(--skipped);">{{ skipped_jobs }}</span>
+                        <span class="metric-value skipped">{{ skipped_jobs }}</span>
                     </div>
                 </div>
 
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-                    <h2>Playwright noVNC Workspace</h2>
-                    <button class="btn btn-primary" onclick="triggerScraper()">⚡ Trigger Scraper</button>
+                <!-- VNC Workspace -->
+                <div class="vnc-section-header">
+                    <h2>Playwright Workspace</h2>
+                    <button class="btn btn-primary btn-sm" id="scraper-btn" onclick="triggerScraper()">⚡ Trigger Scraper</button>
                 </div>
 
-                <!-- noVNC iframe window placeholder -->
+                <!-- noVNC iframe -->
                 <div class="vnc-container">
                     <iframe id="vnc-frame" class="vnc-frame" src="http://localhost:8083/vnc.html?autoconnect=true&resize=scale" title="VNC Session Browser"></iframe>
                 </div>
@@ -63,27 +67,48 @@
 
             <!-- Inspector Panel: Details, cover letter and questions -->
             <div class="inspector" id="inspector-panel">
-                <div style="text-align: center; margin-top: 5rem; color: var(--text-secondary);">
+                <div class="inspector-empty">
+                    <span class="inspector-empty-icon">📋</span>
                     <p>Select a job from the queue to review match details and tailoring.</p>
                 </div>
             </div>
         </div>
     </div>
 
-    <!-- Frontend logic for dashboard interactions -->
     <script>
         let selectedJobId = null;
+
+        function getStatusBadge(status) {
+            const map = {
+                'applied':          { label: '✅ Applied',         cls: 'applied' },
+                'ready_for_review': { label: '⏸ Pending Review',  cls: 'pending' },
+                'evaluating':       { label: '🔄 Evaluating',      cls: 'evaluating' },
+                'scraped':          { label: '🔄 Evaluating',      cls: 'evaluating' },
+                'skipped':          { label: '⏭ Skipped',          cls: 'skipped' },
+                'failed':           { label: '❌ Failed',           cls: 'failed' },
+            };
+            const s = map[status] || { label: status, cls: 'skipped' };
+            return `<span class="status-badge ${s.cls}">${s.label}</span>`;
+        }
+
+        function getScoreBadgeClass(score) {
+            return score >= 75 ? 'badge-score' : 'badge-mid';
+        }
 
         async function loadJobs() {
             try {
                 const res = await fetch("/jobs/queue");
                 const jobs = await res.json();
                 const container = document.getElementById("job-list");
-                
+                const countEl = document.getElementById("queue-count");
+
                 if (jobs.length === 0) {
-                    container.innerHTML = `<div style="padding: 2rem; text-align: center; color: var(--text-secondary);">No jobs waiting in the queue.</div>`;
+                    countEl.textContent = '0';
+                    container.innerHTML = `<div style="padding: 2.5rem 1.25rem; text-align: center; color: var(--text-muted); font-size: 0.85rem; line-height: 1.7;">No jobs waiting in the queue.<br>Trigger the scraper to get started.</div>`;
                     return;
                 }
+
+                countEl.textContent = jobs.length;
 
                 container.innerHTML = jobs.map(job => `
                     <div class="job-card ${selectedJobId === job.id ? 'active' : ''}" onclick="selectJob(${JSON.stringify(job).replace(/"/g, '&quot;')})">
@@ -91,7 +116,10 @@
                             <span class="job-title">${job.title}</span>
                             <span class="job-company">${job.company_name}</span>
                         </div>
-                        <span class="job-badge badge-high">${job.match_score}%</span>
+                        <div class="job-card-meta">
+                            <span class="job-badge ${getScoreBadgeClass(job.match_score)}">${job.match_score}%</span>
+                            ${getStatusBadge(job.status || 'ready_for_review')}
+                        </div>
                     </div>
                 `).join('');
             } catch (err) {
@@ -106,36 +134,50 @@
             // Parse screening answers if present
             let answersHtml = "";
             if (job.form_answers && job.form_answers.q_and_a) {
-                answersHtml = job.form_answers.q_and_a.map((qa, index) => `
+                answersHtml = `
+                    <div class="form-group" style="margin-top: 0.25rem;">
+                        <label>Custom Screening Answers</label>
+                    </div>
+                ` + job.form_answers.q_and_a.map((qa, index) => `
                     <div class="form-group">
-                        <label>Q: ${qa.question}</label>
-                        <textarea class="form-control" id="qa-${index}">${qa.answer}</textarea>
+                        <label style="color: var(--text-muted); font-weight: 500;">Q: ${qa.question}</label>
+                        <textarea class="form-control" id="qa-${index}" style="min-height: 80px;">${qa.answer}</textarea>
                     </div>
                 `).join('');
             }
 
             const inspector = document.getElementById("inspector-panel");
             inspector.innerHTML = `
-                <h3 style="margin-bottom: 0.5rem;">${job.title}</h3>
-                <h4 style="color: var(--text-secondary); margin-bottom: 1.5rem;">${job.company_name}</h4>
-                
+                <div class="inspector-job-header">
+                    <h3>${job.title}</h3>
+                    <h4>${job.company_name}</h4>
+                </div>
+
                 <div class="form-group">
-                    <label>Match Rationale (${job.match_score}%)</label>
-                    <p style="font-size: 0.85rem; color: var(--text-secondary); background: rgba(255,255,255,0.02); padding: 0.75rem; border-radius: 8px;">
-                        ${job.match_reason}
-                    </p>
+                    <label>Match Score</label>
+                    <div style="display: flex; align-items: center; gap: 0.75rem;">
+                        <span class="job-badge badge-score" style="font-size: 0.85rem; padding: 0.3rem 0.65rem;">${job.match_score}%</span>
+                        <div style="flex: 1; height: 4px; background: rgba(255,255,255,0.06); border-radius: 2px; overflow: hidden;">
+                            <div style="height: 100%; width: ${job.match_score}%; background: var(--accent-primary); border-radius: 2px;"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label>Match Rationale</label>
+                    <div class="match-reason-box">${job.match_reason || '—'}</div>
                 </div>
 
                 <div class="form-group">
                     <label>Cover Letter</label>
-                    <textarea class="form-control" id="cover-letter" style="height: 200px;">${job.cover_letter}</textarea>
+                    <textarea class="form-control" id="cover-letter" style="min-height: 180px;">${job.cover_letter || ''}</textarea>
                 </div>
 
                 ${answersHtml}
 
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; margin-top: auto;">
-                    <button class="btn btn-danger" onclick="skipJob(${job.id})">Skip Job</button>
-                    <button class="btn btn-primary" onclick="approveJob(${job.id})">Confirm Submit</button>
+                <div class="inspector-actions">
+                    <button class="btn btn-danger" onclick="skipJob(${job.id})">⏭ Skip Job</button>
+                    <button class="btn btn-primary" onclick="approveJob(${job.id})">✅ Confirm Submit</button>
                 </div>
             `;
         }
@@ -144,16 +186,13 @@
             try {
                 const res = await fetch(`/jobs/${jobId}/approve`, { method: "POST" });
                 const result = await res.json();
-                alert(result.status);
+                showToast(result.status || 'Approved!', 'success');
                 selectedJobId = null;
                 loadJobs();
-                document.getElementById("inspector-panel").innerHTML = `
-                    <div style="text-align: center; margin-top: 5rem; color: var(--text-secondary);">
-                        <p>Select a job from the queue to review match details and tailoring.</p>
-                    </div>
-                `;
+                resetInspector();
             } catch (err) {
                 console.error("Failed to approve job:", err);
+                showToast('Failed to approve job.', 'error');
             }
         }
 
@@ -161,32 +200,73 @@
             try {
                 const res = await fetch(`/jobs/${jobId}/skip`, { method: "POST" });
                 const result = await res.json();
-                alert(result.status);
+                showToast(result.status || 'Skipped.', 'success');
                 selectedJobId = null;
                 loadJobs();
-                document.getElementById("inspector-panel").innerHTML = `
-                    <div style="text-align: center; margin-top: 5rem; color: var(--text-secondary);">
-                        <p>Select a job from the queue to review match details and tailoring.</p>
-                    </div>
-                `;
+                resetInspector();
             } catch (err) {
                 console.error("Failed to skip job:", err);
+                showToast('Failed to skip job.', 'error');
             }
         }
 
         async function triggerScraper() {
+            const btn = document.getElementById('scraper-btn');
+            btn.disabled = true;
+            btn.textContent = '⏳ Triggering…';
             try {
                 const res = await fetch("/scrape/trigger", { method: "POST" });
                 const result = await res.json();
-                alert(result.status);
-                setTimeout(loadJobs, 3000); // Reload jobs after triggering workflows
+                showToast(result.status || 'Scraper triggered!', 'success');
+                setTimeout(loadJobs, 3000);
             } catch (err) {
                 console.error("Failed to trigger scraper:", err);
+                showToast('Failed to trigger scraper.', 'error');
+            } finally {
+                btn.disabled = false;
+                btn.textContent = '⚡ Trigger Scraper';
             }
+        }
+
+        function resetInspector() {
+            document.getElementById("inspector-panel").innerHTML = `
+                <div class="inspector-empty">
+                    <span class="inspector-empty-icon">📋</span>
+                    <p>Select a job from the queue to review match details and tailoring.</p>
+                </div>
+            `;
+        }
+
+        // Simple toast notification
+        function showToast(message, type = 'success') {
+            const existing = document.getElementById('toast');
+            if (existing) existing.remove();
+
+            const toast = document.createElement('div');
+            toast.id = 'toast';
+            toast.style.cssText = `
+                position: fixed; bottom: 1.5rem; right: 1.5rem; z-index: 999;
+                background: ${type === 'success' ? 'rgba(94, 196, 122, 0.12)' : 'rgba(224, 100, 100, 0.12)'};
+                color: ${type === 'success' ? 'var(--success)' : 'var(--danger)'};
+                border: 1px solid ${type === 'success' ? 'rgba(94, 196, 122, 0.2)' : 'rgba(224, 100, 100, 0.2)'};
+                padding: 0.75rem 1.25rem; border-radius: 8px; font-size: 0.85rem;
+                font-weight: 600; font-family: inherit; backdrop-filter: blur(8px);
+                animation: fadeIn 0.2s ease;
+            `;
+            toast.textContent = message;
+            document.body.appendChild(toast);
+            setTimeout(() => toast.remove(), 3500);
         }
 
         // Initialize queue load
         loadJobs();
     </script>
+
+    <style>
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(6px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
+    </style>
 </body>
 </html>
